@@ -6,7 +6,7 @@
 # port: 3333
 
 # reShapr for Coolify: Postgres, control plane, one gateway and the web UI.
-# Paste it into a "Docker Compose Empty" resource. Coolify generates every
+# Paste it into a "Docker Compose" resource. Coolify generates every
 # password and key below on first deploy and keeps them across redeploys.
 # After deploying, set your own domains on the three public services if you
 # do not want the generated ones; the gateway picks up its new domain on restart.

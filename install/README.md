@@ -88,7 +88,7 @@ docker compose -f docker-compose-all-in-one.yml -f docker-compose-ui-addon.yml -
 
 [`docker-compose-coolify.yml`](docker-compose-coolify.yml) deploys PostgreSQL, the control plane, one gateway and the Web UI on a [Coolify](https://coolify.io) server. It relies on Coolify's [magic environment variables](https://coolify.io/docs/knowledge-base/docker/compose), so it is not meant for `docker compose up`.
 
-1. In Coolify, create a **Docker Compose Empty** resource, paste the file and save.
+1. In Coolify, create a **Docker Compose** resource, paste the file and save.
 2. Deploy. Coolify generates a domain for `controlplane`, `gateway` and `webui`, and every secret: the admin password, the control plane and gateway API keys, the gateway registration token and the encryption keyset (`SERVICE_REALBASE64_32_ENCRYPTIONKEY`, Base64 of 32 random bytes). They are kept across redeploys.
 3. Optionally, replace the generated domains with your own in each service's settings, then redeploy. The gateway reads its host name from `SERVICE_FQDN_GATEWAY`, so its OAuth protected-resource metadata and expected token audience follow the new domain.
 4. Log in to the Web UI as `admin` with the generated `SERVICE_PASSWORD_ADMIN` (listed under the resource's environment variables), or point the CLI at the control plane: `reshapr login -s https://<controlplane domain> -u admin`.
