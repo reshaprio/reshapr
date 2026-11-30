@@ -1,0 +1,150 @@
+# All-in-one for demo during events:
+# * Reshapr control plane (localhost:5555), proxy (localhost:5555), and web-ui (localhost:3333)
+# * Single-node Redpanda (Kafka API) for the MCP Events demo with console (localhost:8089)
+#  - from the host (gateway started with ./mvnw quarkus:dev): localhost:19092
+#  - from containers on the "reshapr-events" network:          redpanda:29092
+services:
+  postgres:
+    image: library/postgres:17-alpine
+    container_name: reshapr-postgres
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "54321:5432"
+    volumes:
+      - "~/tmp/reshapr-data:/var/lib/postgresql/data/pgdata"
+    environment:
+      - POSTGRES_USER=reshapr
+      - POSTGRES_PASSWORD=reshapr
+      - POSTGRES_DB=reshapr
+      - PGDATA=/var/lib/postgresql/data/pgdata
+
+  control-plane:
+    image: registry.reshapr.io/reshapr/reshapr-ctrl:nightly
+    container_name: reshapr-control-plane
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - postgres
+    restart: on-failure
+    ports:
+      - "5555:5555"
+    environment:
+      - QUARKUS_DATASOURCE_JDBC_URL=jdbc:postgresql://postgres:5432/reshapr
+      - QUARKUS_DATASOURCE_USERNAME=reshapr
+      - QUARKUS_DATASOURCE_PASSWORD=reshapr
+      - RESHAPR_ADMIN_NAME=admin
+      - RESHAPR_ADMIN_PASSWORD=password
+      - RESHAPR_ADMIN_EMAIL=reshapr@example.com
+      - RESHAPR_DEFAULT_GATEWAY_TOKENS=my-super-secret-token-xyz
+      # Change the encryption key to a secure 32-character string for production use.
+      # AES/GCM keyset used to encrypt sensitive data in the control plane. Each key is a
+      # Base64-encoded 32-byte value (AES-256). New writes use RESHAPR_ENCRYPTION_ACTIVE_KEY_ID;
+      # add more keys.<kid> entries to rotate. In production these come from a secret manager (Vault).
+      - RESHAPR_ENCRYPTION_KEYS_V1=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+      - RESHAPR_ENCRYPTION_ACTIVE_KEY_ID=v1
+      # Legacy passphrase used to decrypt values written by older releases (AES/ECB, no "kid:"
+      # prefix). Remove once all values have been re-encrypted with the AES/GCM keyset above.
+      - RESHAPR_ENCRYPTION_KEY=my-super-secret-key-32-char-long
+      # Enable external OIDC ID provider authentication
+      #- RESHAPR_AUTHENTICATION_IDP_ENABLED=true
+      #- RESHAPR_AUTHENTICATION_IDP_URL=http://localhost:8888/realms/3rdparty/protocol/openid-connect/auth
+      #- RESHAPR_AUTHENTICATION_IDP_TOKEN_URL=http://host.docker.internal:8888/realms/3rdparty/protocol/openid-connect/token
+      #- RESHAPR_AUTHENTICATION_IDP_CLIENT_ID=reshapr-ctrl
+      #- RESHAPR_AUTHENTICATION_IDP_CLIENT_SECRET=my-3rdparty-idp-client-secret
+      # Enable debug logging for the control plane to help with troubleshooting
+      #- QUARKUS_LOG_CONSOLE_LEVEL=DEBUG
+      #- QUARKUS_LOG_CATEGORY__IO_RESHAPR_CTRL__LEVEL=DEBUG
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:5555/q/health/ready" ]
+      start_period: 3s
+      interval: 1s
+      timeout: 2s
+      retries: 3
+
+  gateway-01:
+    image: registry.reshapr.io/reshapr/reshapr-proxy:nightly
+    container_name: reshapr-gateway-01
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    restart: on-failure
+    ports:
+      - "7777:7777"
+    environment:
+      - RESHAPR_CTRL_HOST=control-plane
+      - RESHAPR_CTRL_PORT=5555
+      # Note: this token must match one of the tokens defined in RESHAPR_DEFAULT_GATEWAY_TOKENS in the control-plane
+      # with the prefix "reshapr-" (e.g. the default organization this gateway is attached)
+      - RESHAPR_CTRL_TOKEN=reshapr-my-super-secret-token-xyz
+      # Enable debug logging for the proxy to help with troubleshooting
+      #- QUARKUS_LOG_CONSOLE_LEVEL=DEBUG
+      #- QUARKUS_LOG_CATEGORY__IO_RESHAPR_PROXY__LEVEL=DEBUG
+      # OpenTelemetry is enabled by default, but can be disabled to not pollute with connection errors
+      # in the logs if you don't have an OTEL collector running locally
+      - QUARKUS_OTEL_SDK_DISABLED=true
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:7777/q/health/ready" ]
+      start_period: 3s
+      interval: 1s
+      timeout: 2s
+      retries: 3
+
+  web-ui:
+    image: registry.reshapr.io/reshapr/reshapr-ui:nightly
+    container_name: reshapr-web-ui
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "3333:3333"
+    environment:
+      - RESHAPR_CTRL_URL=http://control-plane:5555
+      # The reshapr control plane API key, e.g. "my-api-key"
+      - RESHAPR_ADMIN_API_KEY=CzBuQ9B0i8qrUQe6WLiDLqR3gv4iCbxvjTJQP0z0CFGQbjgBHPZSusa9d1gZKwwjdoCsJ8ogRwRzc06GipJSjSDkFOy0BSOKvAa2EjU3As9I5UjgizTzxsJAVJIXtdo2xiXHhcry9KeJa0zRhDtGmm8WMujoXrlfj0ChlJKaHZiZsRthd4UHrWkKur9KySXpPFP21H4C0Cq6OgM1rJpvMZ7Jd2ZzeEcd5lKE4PlchHZBVEdu8jYzjQtU50fkOPoR
+      # The reshapr control plane web-ui application public URL, e.g. "http://localhost:5173"
+      - RESHAPR_WEBUI_PUBLIC_URL=http://localhost:5555
+      # If you need to restrict access to the web-ui application, you can tune the HOST.
+      # - HOST=0.0.0.0
+      # Public origin as perceived by the browser to prevent CSRF protection issues.
+      # Handled by the web-ui server.js entrypoint (SvelteKit 3 no longer reads ORIGIN natively).
+      - ORIGIN=http://localhost:3333
+      # Max request body size accepted by the SvelteKit adapter-node server.
+      # Defaults to 512K, which is too small for large API specifications and makes
+      # spec uploads fail with an opaque "fetch failed" error. Keep it >= the control
+      # plane limit (quarkus.http.limits.max-body-size, 10M) plus multipart overhead.
+      - BODY_SIZE_LIMIT=12M
+      # If behind a reverse proxy that sets the X-Forwarded-Proto and X-Forwarded-Host headers, uncomment the following lines.
+      # - PROTOCOL_HEADER=x-forwarded-proto
+      # - HOST_HEADER=x-forwarded-host
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.7
+    container_name: reshapr-demo-redpanda
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=512M
+      - --kafka-addr=internal://0.0.0.0:29092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:29092,external://localhost:19092
+    ports:
+      - "19092:19092"
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  console:
+    image: docker.redpanda.com/redpandadata/console:v2.8.4
+    container_name: reshapr-demo-console
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: redpanda:29092
+    ports:
+      - "8089:8080"
