@@ -1,0 +1,109 @@
+# documentation: https://reshapr.io/docs/
+# slogan: Open source runtime that turns your REST, GraphQL and gRPC APIs into MCP servers for AI agents, without rebuilding them.
+# category: ai
+# tags: mcp, mcp-server, ai, agents, llm, api, gateway, openapi, graphql, grpc
+# logo: svgs/reshapr.svg
+# port: 3333
+
+# reShapr for Coolify: Postgres, control plane, one gateway and the web UI.
+# Paste it into a "Docker Compose" resource. Coolify generates every
+# password and key below on first deploy and keeps them across redeploys.
+# After deploying, set your own domains on the three public services if you
+# do not want the generated ones; the gateway picks up its new domain on restart.
+# Service names have no hyphens on purpose: Coolify turns them into underscores in
+# generated host names, which are not valid DNS host names.
+
+services:
+  postgres:
+    image: 'postgres:17-alpine'
+    volumes:
+      - 'reshapr-postgres-data:/var/lib/postgresql/data'
+    environment:
+      - 'POSTGRES_USER=${SERVICE_USER_POSTGRES}'
+      - 'POSTGRES_PASSWORD=${SERVICE_PASSWORD_POSTGRES}'
+      - 'POSTGRES_DB=${POSTGRES_DB:-reshapr}'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  controlplane:
+    image: 'registry.reshapr.io/reshapr/reshapr-ctrl:1.2.1'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Admin API and CLI target (reshapr login -s <this URL>).
+      - SERVICE_URL_CONTROLPLANE_5555
+      - 'RESHAPR_CTRL_PUBLIC_URL=${SERVICE_URL_CONTROLPLANE}'
+      - 'QUARKUS_DATASOURCE_JDBC_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-reshapr}'
+      - 'QUARKUS_DATASOURCE_USERNAME=${SERVICE_USER_POSTGRES}'
+      - 'QUARKUS_DATASOURCE_PASSWORD=${SERVICE_PASSWORD_POSTGRES}'
+      - 'RESHAPR_ADMIN_NAME=${RESHAPR_ADMIN_NAME:-admin}'
+      - 'RESHAPR_ADMIN_PASSWORD=${SERVICE_PASSWORD_ADMIN}'
+      - 'RESHAPR_ADMIN_EMAIL=${RESHAPR_ADMIN_EMAIL:-reshapr@example.com}'
+      # Admin API key. The web UI authenticates to the control plane with it.
+      - 'RESHAPR_CTRL_API_KEY=${SERVICE_PASSWORD_64_CTRLAPIKEY}'
+      # Token the gateway uses to register (it sends it with a "reshapr-" prefix).
+      - 'RESHAPR_DEFAULT_GATEWAY_TOKENS=${SERVICE_PASSWORD_GATEWAYTOKEN}'
+      # AES-256/GCM keyset for secrets stored by the control plane: Base64 of 32 random bytes.
+      - 'RESHAPR_ENCRYPTION_KEYS_V1=${SERVICE_REALBASE64_32_ENCRYPTIONKEY}'
+      - RESHAPR_ENCRYPTION_ACTIVE_KEY_ID=v1
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:5555/q/health/ready']
+      start_period: 10s
+      interval: 5s
+      timeout: 2s
+      retries: 10
+
+  gateway:
+    image: 'registry.reshapr.io/reshapr/reshapr-proxy:1.2.1'
+    depends_on:
+      controlplane:
+        condition: service_healthy
+    environment:
+      # MCP endpoints are served at <this URL>/mcp/<organization>/<exposition>.
+      - SERVICE_URL_GATEWAY_7777
+      # Host name(s) the gateway answers for; also used to build the OAuth
+      # protected-resource metadata and the expected token audience.
+      - 'RESHAPR_GATEWAY_FQDNS=${SERVICE_FQDN_GATEWAY}'
+      - RESHAPR_CTRL_HOST=controlplane
+      - RESHAPR_CTRL_PORT=5555
+      - 'RESHAPR_CTRL_TOKEN=reshapr-${SERVICE_PASSWORD_GATEWAYTOKEN}'
+      - 'RESHAPR_GATEWAY_API_KEY=${SERVICE_PASSWORD_64_GATEWAYAPIKEY}'
+      # Set to false and give an OTLP endpoint to export traces and metrics.
+      - 'QUARKUS_OTEL_SDK_DISABLED=${QUARKUS_OTEL_SDK_DISABLED:-true}'
+      - 'QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT=${QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT:-}'
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:7777/q/health/ready']
+      start_period: 10s
+      interval: 5s
+      timeout: 2s
+      retries: 10
+
+  webui:
+    image: 'registry.reshapr.io/reshapr/reshapr-ui:1.2.1'
+    depends_on:
+      controlplane:
+        condition: service_healthy
+    environment:
+      # Log in with RESHAPR_ADMIN_NAME and SERVICE_PASSWORD_ADMIN.
+      - SERVICE_URL_WEBUI_3333
+      - RESHAPR_CTRL_URL=http://controlplane:5555
+      - 'RESHAPR_ADMIN_API_KEY=${SERVICE_PASSWORD_64_CTRLAPIKEY}'
+      - 'RESHAPR_WEBUI_PUBLIC_URL=${SERVICE_URL_WEBUI}'
+      - 'ORIGIN=${SERVICE_URL_WEBUI}'
+      # The default (512K) is too small for large API specifications.
+      - BODY_SIZE_LIMIT=12M
+      - PROTOCOL_HEADER=x-forwarded-proto
+      - HOST_HEADER=x-forwarded-host
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', '-o', '/dev/null', 'http://127.0.0.1:3333/login']
+      start_period: 15s
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  reshapr-postgres-data:
