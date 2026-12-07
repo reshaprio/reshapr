@@ -52,6 +52,7 @@ public class AsyncAPIMcpEventConverter {
    private final WorkCache workCache;
    private final ObjectMapper mapper;
    private final BrokerCapabilities capabilities;
+   private final boolean webhook;
 
    /**
     * Builds a converter for the given exposition, using the given work cache and mapper, and the given broker capabilities.
@@ -59,14 +60,16 @@ public class AsyncAPIMcpEventConverter {
     * @param workCache the work cache to use for resolving references
     * @param mapper the object mapper to use for parsing JSON
     * @param capabilities the broker capabilities to use for determining delivery modes
+    * @param webhook Whether the gateway offers webhook delivery (it also needs a broker that can push).
     * @throws IllegalArgumentException if the exposition is not of type ASYNC
     */
    public AsyncAPIMcpEventConverter(ExpositionEntry exposition, WorkCache workCache, ObjectMapper mapper,
-                                    BrokerCapabilities capabilities) {
+                                    BrokerCapabilities capabilities, boolean webhook) {
       this.exposition = exposition;
       this.workCache = workCache;
       this.mapper = mapper;
       this.capabilities = capabilities;
+      this.webhook = webhook;
    }
 
    /** The event types exposed by the exposition; none when the broker offers neither poll nor push. */
@@ -77,6 +80,9 @@ public class AsyncAPIMcpEventConverter {
       }
       if (capabilities.push()) {
          delivery.add(McpEventsSchema.DELIVERY_PUSH);
+      }
+      if (capabilities.push() && webhook) {
+         delivery.add(McpEventsSchema.DELIVERY_WEBHOOK);
       }
       if (delivery.isEmpty()) {
          return List.of();

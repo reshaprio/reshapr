@@ -15,11 +15,14 @@
  */
 package io.reshapr.proxy.mcp.events;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.reshapr.proxy.events.EventHub;
 import io.reshapr.proxy.events.EventStream;
 import io.reshapr.proxy.events.EventSubscription;
 import io.reshapr.proxy.mcp.McpSchema;
 import io.reshapr.proxy.mcp.WorkCache;
+import io.reshapr.proxy.mcp.events.webhook.WebhookException;
+import io.reshapr.proxy.mcp.events.webhook.WebhookRegistry;
 import io.reshapr.proxy.registry.ExpositionEntry;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -59,16 +62,24 @@ public class McpEventsHandler {
 
    private final EventHub eventHub;
    private final WorkCache workCache;
+   private final WebhookRegistry webhooks;
    private final ObjectMapper mapper = new ObjectMapper();
 
    /**
     * Creates a new MCP Events handler with the given event hub and work cache.
     * @param eventHub the event hub to use for delivering events
     * @param workCache the work cache to use for caching references
+    * @param webhooks the webhook registry to use for delivering events via webhooks
     */
-   public McpEventsHandler(EventHub eventHub, WorkCache workCache) {
+   public McpEventsHandler(EventHub eventHub, WorkCache workCache, WebhookRegistry webhooks) {
       this.eventHub = eventHub;
       this.workCache = workCache;
+      this.webhooks = webhooks;
+   }
+
+   /** Returns whether the gateway offers webhook delivery (it also needs a broker that can push). */
+   public boolean webhookEnabled() {
+      return webhooks.enabled();
    }
 
    /**
@@ -157,7 +168,7 @@ public class McpEventsHandler {
       EventStream stream;
       try {
          AsyncAPIMcpEventConverter.validateArguments(type, params.arguments());
-         stream = eventHub.openStream(exposition, type.name(), userId, String.valueOf(request.id()), params.arguments(), params.cursor());
+         stream = eventHub.openStream(exposition, userId, String.valueOf(request.id()), type.name(), params.arguments(), params.cursor());
       } catch (IllegalArgumentException e) {
          return failed(error(request, McpSchema.ErrorCodes.INVALID_PARAMS, e.getMessage(), null));
       } catch (IllegalStateException e) {
@@ -196,6 +207,9 @@ public class McpEventsHandler {
                         new McpEventsSchema.ErrorDetail(McpSchema.ErrorCodes.INTERNAL_ERROR, message, null), meta));
                }
             });
+            if (stream.isCancelled()) {
+               return;
+            }
             // The server ended the subscription (exposition updated or removed).
             writeNotification(out, clientGone, McpEventsSchema.NOTIFICATION_TERMINATED, new McpEventsSchema.ErrorNotification(
                   new McpEventsSchema.ErrorDetail(McpEventsSchema.ErrorCodes.EVENT_NOT_FOUND,
@@ -212,6 +226,92 @@ public class McpEventsHandler {
          }
       };
       return new StreamOpening(null, output);
+   }
+
+   /**
+    * {@code events/subscribe}: register (or refresh) a webhook callback for an event type. It needs an authenticated
+    * principal, the subscription being keyed by it.
+    * @param request the JSON-RPC request
+    * @param exposition the exposition entry defining this event type
+    * @param principal the authenticated principal (or null if anonymous)
+    */
+   public McpSchema.JSONRPCResponse subscribe(McpSchema.JSONRPCRequest request, ExpositionEntry exposition,
+                                              @Nullable String principal) {
+      JsonNode params = mapper.valueToTree(request.params());
+      JsonNode delivery = params.path("delivery");
+      AsyncAPIMcpEventConverter converter = converter(exposition);
+      McpEventsSchema.EventType type = type(converter, params);
+      if (type == null) {
+         return error(request, McpEventsSchema.ErrorCodes.EVENT_NOT_FOUND, "Unknown event type",
+               Map.of("kind", "event"));
+      }
+      if (!type.delivery().contains(McpEventsSchema.DELIVERY_WEBHOOK)) {
+         return error(request, McpEventsSchema.ErrorCodes.EVENT_UNSUPPORTED,
+               "Event type '" + type.name() + "' does not support webhook",
+               Map.of("feature", "deliveryMode", "value", McpEventsSchema.DELIVERY_WEBHOOK));
+      }
+      if (!delivery.path("url").isTextual() || !delivery.path("secret").isTextual()
+            || (delivery.has("mode") && !McpEventsSchema.DELIVERY_WEBHOOK.equals(delivery.path("mode").asText()))) {
+         return error(request, McpSchema.ErrorCodes.INVALID_PARAMS,
+               "delivery must be {mode: 'webhook', url, secret}", null);
+      }
+      Map<String, Object> arguments = arguments(params);
+      try {
+         AsyncAPIMcpEventConverter.validateArguments(type, arguments);
+         WebhookRegistry.Grant grant = webhooks.subscribe(new WebhookRegistry.SubscribeRequest(exposition, principal,
+               converter, type.name(), arguments, delivery.get("url").asText(), delivery.get("secret").asText(),
+               params.path("cursor").isTextual() ? params.get("cursor").asText() : null,
+               params.path("maxAgeMs").isNumber() ? params.get("maxAgeMs").asLong() : null,
+               params.has("ttlMs"), params.path("ttlMs").isNumber() ? params.get("ttlMs").asLong() : null));
+         WebhookRegistry.DeliveryStatus status = grant.status();
+         return result(request, new McpEventsSchema.SubscribeResult(McpEventsSchema.RESULT_TYPE_COMPLETE, grant.id(),
+               grant.refreshBefore().toString(), grant.cursor(), grant.truncated(),
+               status == null ? null : new McpEventsSchema.DeliveryStatus(status.active(), status.lastDeliveryAt(),
+                     status.lastError(), status.failedSince())));
+      } catch (IllegalArgumentException e) {
+         return error(request, McpSchema.ErrorCodes.INVALID_PARAMS, e.getMessage(), null);
+      } catch (WebhookException e) {
+         return webhookError(request, e);
+      }
+   }
+
+   /** {@code events/unsubscribe}: stop a webhook subscription right away instead of waiting for its TTL. */
+   public McpSchema.JSONRPCResponse unsubscribe(McpSchema.JSONRPCRequest request, ExpositionEntry exposition,
+                                                @Nullable String userId) {
+      JsonNode params = mapper.valueToTree(request.params());
+      JsonNode url = params.path("delivery").path("url");
+      if (!params.path("name").isTextual() || !url.isTextual()) {
+         return error(request, McpSchema.ErrorCodes.INVALID_PARAMS, "name and delivery.url are required", null);
+      }
+      try {
+         webhooks.unsubscribe(exposition, userId, params.get("name").asText(), arguments(params), url.asText());
+         return result(request, new McpEventsSchema.UnsubscribeResult(McpEventsSchema.RESULT_TYPE_COMPLETE));
+      } catch (WebhookException e) {
+         return webhookError(request, e);
+      }
+   }
+
+   private static McpEventsSchema.EventType type(AsyncAPIMcpEventConverter converter, JsonNode params) {
+      return params.path("name").isTextual() ? converter.findEventType(params.get("name").asText()) : null;
+   }
+
+   private Map<String, Object> arguments(JsonNode params) {
+      return params.path("arguments").isObject()
+            ? mapper.convertValue(params.get("arguments"), new TypeReference<Map<String, Object>>() {
+      }) : Map.of();
+   }
+
+   private static McpSchema.JSONRPCResponse webhookError(McpSchema.JSONRPCRequest request,
+                                                         WebhookException e) {
+      int code = switch (e.kind()) {
+         case INVALID_PARAMS -> McpSchema.ErrorCodes.INVALID_PARAMS;
+         case FORBIDDEN -> McpEventsSchema.ErrorCodes.EVENT_FORBIDDEN;
+         case NOT_FOUND -> McpEventsSchema.ErrorCodes.EVENT_NOT_FOUND;
+         case RESOURCE_EXHAUSTED -> McpEventsSchema.ErrorCodes.EVENT_RESOURCE_EXHAUSTED;
+         case CALLBACK_ENDPOINT -> McpEventsSchema.ErrorCodes.EVENT_CALLBACK_ENDPOINT;
+         case INTERNAL -> McpSchema.ErrorCodes.INTERNAL_ERROR;
+      };
+      return error(request, code, e.getMessage(), e.data());
    }
 
    /**
@@ -283,7 +383,7 @@ public class McpEventsHandler {
    }
 
    private AsyncAPIMcpEventConverter converter(ExpositionEntry exposition) {
-      return new AsyncAPIMcpEventConverter(exposition, workCache, mapper, eventHub.capabilities(exposition));
+      return new AsyncAPIMcpEventConverter(exposition, workCache, mapper, eventHub.capabilities(exposition), webhooks.enabled());
    }
 
    private McpEventsSchema.Params getParams(McpSchema.JSONRPCRequest request) {

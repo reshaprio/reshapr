@@ -40,7 +40,12 @@ public class FakeEventBroker implements EventBroker {
    @Override
    public EventConsumer startConsumer(String consumerName, Set<String> destinations, Consumer<ConsumedRecord> sink) {
       FakeEventBroker.sink = sink;
-      return () -> FakeEventBroker.sink = null;
+      // A consumer stopped late (grace delay, previous test application) must not drop the sink of a newer one.
+      return () -> {
+         if (FakeEventBroker.sink == sink) {
+            FakeEventBroker.sink = null;
+         }
+      };
    }
 
    /** In-memory log of single-partition topics, for stateless reads. */

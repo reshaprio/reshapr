@@ -181,6 +181,10 @@ public class EventHub {
          return false;
       }
       String ownerKey = subscriberKey(userId, requestId);
+      if (logger.isDebugEnabled()) {
+         logger.debugf("cancel ownerKey=%s streams=%s", ownerKey,
+               state.streams.stream().map(EventStream::ownerKey).toList());
+      }
       boolean cancelled = false;
       EventSubscription subscription = state.subscriptions.get(ownerKey);
       if (subscription != null) {
@@ -235,8 +239,8 @@ public class EventHub {
     * @throws IllegalArgumentException for an unknown channel or a malformed cursor.
     * @throws IllegalStateException when the stream limit of the exposition is reached.
     */
-   public synchronized EventStream openStream(ExpositionEntry exposition, String channelKey, String userId, String requestId,
-                                              @Nullable Map<?, ?> arguments, @Nullable String cursor) {
+   public synchronized EventStream openStream(ExpositionEntry exposition, String userId, String requestId,
+                                              String channelKey, @Nullable Map<?, ?> arguments, @Nullable String cursor) {
       List<Channel> channels = getSendChannels(exposition);
       ChannelInfo channel = channels.stream().map(Channel::info)
             .filter(info -> info.key().equals(channelKey)).findFirst()

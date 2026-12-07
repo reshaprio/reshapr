@@ -26,6 +26,7 @@ import io.reshapr.proxy.context.SessionInfo;
 import io.reshapr.proxy.mcp.events.AsyncAPIEventsMcpResourceBuilder;
 import io.reshapr.proxy.mcp.events.McpEventsHandler;
 import io.reshapr.proxy.mcp.events.McpEventsSchema;
+import io.reshapr.proxy.mcp.events.webhook.WebhookRegistry;
 import io.reshapr.proxy.mcp.state.SessionStore;
 import io.reshapr.proxy.proxy.ProxyService;
 import io.reshapr.proxy.context.MethodHandlingInfo;
@@ -597,6 +598,9 @@ public class McpController {
          case McpEventsSchema.METHOD_EVENTS_POLL ->
                result = handleEventsPollRequest(request, exposition, headers);
 
+         case McpEventsSchema.METHOD_EVENTS_SUBSCRIBE, McpEventsSchema.METHOD_EVENTS_UNSUBSCRIBE ->
+               result = handleEventsWebhookRequest(request, exposition, headers);
+
          case McpSchema.METHOD_TOOLS_LIST ->
             result = handleToolsListRequest(request, exposition,
                   McpProtocolDialect.forVersion(resolveProtocolVersion(headers)));
@@ -946,6 +950,24 @@ public class McpController {
                   new McpSchema.JSONRPCResponse(McpSchema.JSONRPC_VERSION, request.id(), Map.of(), null), null),
             startNanos, serverRequest, userId);
       return Response.ok(opening.output()).type("text/event-stream").header("Cache-Control", "no-cache").build();
+   }
+
+   /** {@code events/subscribe} and {@code events/unsubscribe}: webhook delivery, which needs an authenticated user. */
+   private McpHandlerResult handleEventsWebhookRequest(McpSchema.JSONRPCRequest request, ExpositionEntry exposition,
+                                                       HttpHeaders headers) {
+      if (!isEventsRequest(request, exposition, headers) || !eventsHandler.webhookEnabled()) {
+         return null;
+      }
+      String userId = MethodHandlingContext.getUserId();
+      ConfigurationEntry configuration = exposition.configuration();
+      if (userId == null && configuration != null && configuration.apiKey() != null
+            && !configuration.apiKey().isEmpty()) {
+         // The security filter already checked the key.
+         userId = WebhookRegistry.getApiKeyUserId(configuration.apiKey());
+      }
+      return new McpHandlerResult(McpEventsSchema.METHOD_EVENTS_SUBSCRIBE.equals(request.method())
+            ? eventsHandler.subscribe(request, exposition, userId)
+            : eventsHandler.unsubscribe(request, exposition, userId), null);
    }
 
    /**

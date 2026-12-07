@@ -31,7 +31,7 @@ import java.util.function.Function;
  * and a stream can resume from any cursor on any replica.
  * @author laurent
  */
-public final class EventStream {
+public final class EventStream implements AutoCloseable {
 
    static final int QUEUE_CAPACITY = 1000;
    private static final int BATCH = 100;
@@ -48,17 +48,15 @@ public final class EventStream {
       void error(String message) throws IOException;
    }
 
-   private final BlockingQueue<EventBroker.ConsumedRecord> queue = new LinkedBlockingQueue<>(QUEUE_CAPACITY);
-
-   private final String channelKey;
-   private final String ownerKey;
    private final String destination;
    private final EventFilter filter;
    private final Function<EventBroker.ReadRequest, EventBroker.ReadResult> reader;
    private final Function<String, EventPosition> positions;
    private final Runnable onClose;
    private EventPosition position;
-
+   private final BlockingQueue<EventBroker.ConsumedRecord> queue = new LinkedBlockingQueue<>(QUEUE_CAPACITY);
+   private final String channelKey;
+   private final String ownerKey;
    private volatile boolean closed;
    private volatile boolean cancelled;
    private volatile boolean overflow;
@@ -79,7 +77,8 @@ public final class EventStream {
       return channelKey;
    }
 
-   public String ownerKey() {
+   /** Owner key: {@code userId#requestId} of the {@code events/stream} request. */
+   String ownerKey() {
       return ownerKey;
    }
 
@@ -190,6 +189,7 @@ public final class EventStream {
       sink.event(record.id(), record.message().timestamp(), record.message().payload(), cursor);
    }
 
+   @Override
    public void close() {
       if (!closed) {
          closed = true;

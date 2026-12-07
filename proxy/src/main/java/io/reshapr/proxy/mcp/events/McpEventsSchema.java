@@ -41,6 +41,8 @@ public final class McpEventsSchema {
    public static final String METHOD_EVENTS_LIST = "events/list";
    public static final String METHOD_EVENTS_POLL = "events/poll";
    public static final String METHOD_EVENTS_STREAM = "events/stream";
+   public static final String METHOD_EVENTS_SUBSCRIBE = "events/subscribe";
+   public static final String METHOD_EVENTS_UNSUBSCRIBE = "events/unsubscribe";
 
    public static final String NOTIFICATION_ACTIVE = "notifications/events/active";
    public static final String NOTIFICATION_EVENT = "notifications/events/event";
@@ -50,6 +52,7 @@ public final class McpEventsSchema {
 
    public static final String DELIVERY_POLL = "poll";
    public static final String DELIVERY_PUSH = "push";
+   public static final String DELIVERY_WEBHOOK = "webhook";
 
    public static final String RESULT_TYPE_COMPLETE = "complete";
 
@@ -70,6 +73,9 @@ public final class McpEventsSchema {
 
       /** The requested delivery mode is not offered for this event type. */
       public static final int EVENT_UNSUPPORTED = -32026;
+
+      /** The callback endpoint of a webhook subscription failed verification or is unreachable. */
+      public static final int EVENT_CALLBACK_ENDPOINT = -32027;
    }
 
    /**
@@ -158,5 +164,27 @@ public final class McpEventsSchema {
    /** Final result of an {@code events/stream} request. */
    public record StreamResult(@JsonProperty("resultType") String resultType,
                               @JsonProperty("_meta") Map<String, Object> meta) {
+   }
+
+   /** Result of {@code events/subscribe}; {@code deliveryStatus} is only present when refreshing a subscription. */
+   @JsonInclude(JsonInclude.Include.NON_NULL)
+   public record SubscribeResult(@JsonProperty("resultType") String resultType,
+                                 @JsonProperty("id") String id,
+                                 @JsonProperty("refreshBefore") String refreshBefore,
+                                 @JsonProperty("cursor") @Nullable String cursor,
+                                 @JsonProperty("truncated") boolean truncated,
+                                 @JsonProperty("deliveryStatus") @Nullable DeliveryStatus deliveryStatus) {
+   }
+
+   /** Delivery health of a webhook subscription; {@code lastError} is a category, never an endpoint answer. */
+   @JsonInclude(JsonInclude.Include.NON_NULL)
+   public record DeliveryStatus(@JsonProperty("active") boolean active,
+                                @JsonProperty("lastDeliveryAt") @Nullable String lastDeliveryAt,
+                                @JsonProperty("lastError") @Nullable String lastError,
+                                @JsonProperty("failedSince") @Nullable String failedSince) {
+   }
+
+   /** Result of {@code events/unsubscribe}. */
+   public record UnsubscribeResult(@JsonProperty("resultType") String resultType) {
    }
 }
