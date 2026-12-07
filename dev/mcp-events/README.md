@@ -77,6 +77,28 @@ Arguments are ANDed with the endpoint filter. Unlike demo 1, no consumer is kept
 statelessly, so any gateway replica can answer any poll. Run `./fake-shop.sh 3` to see events arrive,
 and restart the script with a stored cursor to replay what happened meanwhile (bounded by Kafka retention).
 
+### Demo 3: webhook delivery
+
+Webhook delivery requires an authenticated exposition, so import with an API key (the CLI prints it once):
+```sh
+reshapr import -f dev/events-demo/orders-asyncapi.yaml --be 'kafka://localhost:19092' --apiKey
+```
+The demo callback is a local http endpoint, which the gateway refuses by default (https and public addresses only).
+Start the gateway in development with the opt-out:
+```sh
+cd proxy && ./mvnw quarkus:dev -Dreshapr.gateway.events.webhook.allow-insecure=true
+```
+Then:
+```sh
+./mcp-events-webhook.sh '<mcp-endpoint-url>' '<api-key>' orderCreated '{"org":"foobar"}'   # + ./fake-shop.sh 3
+```
+The script starts `webhook-receiver.py` (verifies the Standard Webhooks signature, answers the verification
+challenge, deduplicates on `webhook-id`, stores the last `cursor`), generates a `whsec_` secret, calls
+`events/subscribe`, refreshes at half the granted TTL (`TTL_MS`, default 60000) with the stored cursor, and calls
+`events/unsubscribe` on exit. Only `foobar` orders arrive; `deliveryStatus` is returned on each refresh.
+Stop the receiver (Ctrl-Z) for a few seconds to see retries, or kill the script without unsubscribing and watch
+the subscription expire.
+
 ## Things to try
 
 - Stop `mcp-listen.sh`, wait for the grace delay (30 s by default): the gateway stops its consumer
