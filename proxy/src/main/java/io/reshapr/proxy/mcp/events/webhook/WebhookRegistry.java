@@ -30,6 +30,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import org.jboss.logging.Logger;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -53,8 +54,9 @@ import java.util.concurrent.TimeoutException;
  * in order, to the callback URL.
  * <p>
  * State is soft and local to the replica: it is rebuilt by the next refresh, from the cursor the client persisted.
- * Delivery within a subscription is sequential, which keeps the safe-to-persist watermark trivial: it is the
- * position of the last event that was acknowledged or abandoned.
+ * Delivery within a subscription is sequential, which keeps the safe-to-persist watermark simple: it is the
+ * position of the last event acknowledged before any abandoned one, so the client never persists a cursor that
+ * skips an event it did not receive. Once an event is abandoned, the safe watermark stays put until delivery restarts.
  * @author laurent
  */
 @ApplicationScoped
@@ -66,6 +68,7 @@ public class WebhookRegistry {
    private static final long START_TIMEOUT_MS = 10000;
    private static final long VERIFICATION_TTL_MS = 24 * 3600 * 1000L;
    private static final long ROTATION_GRACE_MS = 5 * 60 * 1000L;
+   private static final int MAX_VERIFIED = 1000;
 
    private final EventHub hub;
    private final WebhookSettings settings;
@@ -129,6 +132,12 @@ public class WebhookRegistry {
 
       String key = key(request);
       String id = "sub_" + sha256(key).substring(0, 16);
+      // Refuse early, before any outbound verification request, when a new subscription cannot be accepted anyway.
+      synchronized (this) {
+         if (!subscriptions.containsKey(key)) {
+            checkCapacity(request);
+         }
+      }
       verify(request.principal(), request.url(), id, request.secret());
 
       Instant refreshBefore = Instant.now().plusMillis(grantTtl(request));
@@ -138,29 +147,30 @@ public class WebhookRegistry {
          subscription = subscriptions.get(key);
          fresh = subscription == null;
          if (fresh) {
-            long inExposition = subscriptions.values().stream()
-                  .filter(s -> s.exposition.id().equals(request.exposition().id())).count();
-            if (inExposition >= settings.maxSubscriptions()) {
-               throw new WebhookException(Kind.RESOURCE_EXHAUSTED, "Too many webhook subscriptions on this exposition",
-                     Map.of("limit", "subscriptions", "max", settings.maxSubscriptions()));
-            }
+            checkCapacity(request);
             subscription = new Subscription(key, id, request);
             subscriptions.put(key, subscription);
          }
          subscription.refreshBefore = refreshBefore;
       }
 
+      DeliveryStatus previousStatus = null;
+      boolean restarted = false;
       try {
          if (fresh) {
             subscription.start(request.cursor(), request.maxAgeMs());
          } else {
+            // Read before a restart resets it, so the client learns why delivery was suspended.
+            previousStatus = subscription.status();
             subscription.rotateSecret(request.secret());
-            subscription.restartIfStopped(request.cursor(), request.maxAgeMs());
+            restarted = subscription.restartIfStopped(request.cursor(), request.maxAgeMs());
          }
          Started started = subscription.awaitStarted();
-         boolean live = !fresh;
-         return new Grant(id, refreshBefore, live ? subscription.watermark : started.cursor(),
-               live ? false : started.truncated(), live ? subscription.status() : null);
+         if (fresh) {
+            return new Grant(id, refreshBefore, started.cursor(), started.truncated(), null);
+         }
+         return new Grant(id, refreshBefore, subscription.safeWatermark, restarted && started.truncated(),
+               previousStatus);
       } catch (RuntimeException e) {
          if (fresh) {
             remove(subscription);
@@ -201,6 +211,15 @@ public class WebhookRegistry {
       }
    }
 
+   private void checkCapacity(SubscribeRequest request) {
+      long inExposition = subscriptions.values().stream()
+            .filter(s -> s.exposition.id().equals(request.exposition().id())).count();
+      if (inExposition >= settings.maxSubscriptions()) {
+         throw new WebhookException(Kind.RESOURCE_EXHAUSTED, "Too many webhook subscriptions on this exposition",
+               Map.of("limit", "subscriptions", "max", settings.maxSubscriptions()));
+      }
+   }
+
    private synchronized void remove(Subscription subscription) {
       subscriptions.remove(subscription.key, subscription);
       subscription.stop();
@@ -228,8 +247,8 @@ public class WebhookRegistry {
       if (at != null && System.currentTimeMillis() - at < VERIFICATION_TTL_MS) {
          return;
       }
-      if (settings.verifiedUrls().stream().anyMatch(url::startsWith)) {
-         verified.put(cacheKey, System.currentTimeMillis());
+      if (isAllowlisted(url)) {
+         remember(cacheKey);
          return;
       }
       String challenge = WebhookSigner.randomId(32);
@@ -243,7 +262,46 @@ public class WebhookRegistry {
          throw new WebhookException(Kind.CALLBACK_ENDPOINT, "The callback endpoint could not be verified",
                Map.of("reason", error));
       }
+      remember(cacheKey);
+   }
+
+   /** Record a verification, evicting the oldest entries so the cache cannot grow without bound. */
+   private void remember(String cacheKey) {
+      if (verified.size() >= MAX_VERIFIED) {
+         long cutoff = System.currentTimeMillis() - VERIFICATION_TTL_MS;
+         verified.values().removeIf(at -> at < cutoff);
+         while (verified.size() >= MAX_VERIFIED) {
+            verified.entrySet().stream().min(Map.Entry.comparingByValue())
+                  .ifPresentOrElse(oldest -> verified.remove(oldest.getKey()), verified::clear);
+         }
+      }
       verified.put(cacheKey, System.currentTimeMillis());
+   }
+
+   /**
+    * A URL matches an allowlist prefix only at a URL boundary: the prefix must end the URL or be followed by
+    * '/', '?' or '#', so {@code https://hooks.acme.com} does not cover {@code https://hooks.acme.com.evil.com}
+    * nor {@code /trusted} cover {@code /trusted-evil}. Dot segments are resolved first.
+    */
+   static boolean matchesPrefix(String url, String prefix) {
+      String normalized;
+      try {
+         normalized = URI.create(url).normalize().toString();
+      } catch (IllegalArgumentException e) {
+         return false;
+      }
+      if (!normalized.startsWith(prefix)) {
+         return false;
+      }
+      if (normalized.length() == prefix.length() || prefix.endsWith("/")) {
+         return true;
+      }
+      char next = normalized.charAt(prefix.length());
+      return next == '/' || next == '?' || next == '#';
+   }
+
+   private boolean isAllowlisted(String url) {
+      return settings.verifiedUrls().stream().anyMatch(prefix -> matchesPrefix(url, prefix));
    }
 
    private boolean echoes(String responseBody, String challenge) {
@@ -324,6 +382,8 @@ public class WebhookRegistry {
       volatile boolean closed;
       volatile boolean active = true;
       volatile String watermark;
+      volatile String safeWatermark;
+      volatile boolean abandoned;
       volatile Instant lastDeliveryAt;
       volatile String lastError;
       volatile Instant failedSince;
@@ -346,31 +406,54 @@ public class WebhookRegistry {
 
       /** Open the stream and start the delivery thread; {@link #awaitStarted()} waits for its first position. */
       synchronized void start(@Nullable String cursor, @Nullable Long maxAgeMs) {
+         if (closed) {
+            throw cancelled();
+         }
+         EventStream opened;
          try {
-            stream = hub.openStream(exposition, principal, id, eventName, arguments, cursor);
+            opened = hub.openStream(exposition, principal, id, eventName, arguments, cursor);
          } catch (IllegalArgumentException e) {
             throw new WebhookException(Kind.INVALID_PARAMS, e.getMessage(), null);
          } catch (IllegalStateException e) {
             throw new WebhookException(Kind.RESOURCE_EXHAUSTED, e.getMessage(), Map.of("limit", "streams"));
          }
+         // Unsubscribed while the stream was being opened: do not leave it consuming from the broker.
+         if (closed) {
+            opened.close();
+            throw cancelled();
+         }
+         stream = opened;
          EventStream current = stream;
          CompletableFuture<Started> startedFuture = new CompletableFuture<>();
          started = startedFuture;
          worker = Thread.ofVirtual().name("webhook-" + id).start(() -> run(current, cursor, maxAgeMs, startedFuture));
       }
 
-      /** A refresh restarts delivery when it was suspended or its worker is gone, never when it is running. */
-      synchronized void restartIfStopped(@Nullable String cursor, @Nullable Long maxAgeMs) {
+      /**
+       * A refresh restarts delivery when it was suspended or its worker is gone, never when it is running.
+       * It resumes from the client's cursor, else from the safe watermark so abandoned events are replayed.
+       * @return true when delivery was restarted.
+       */
+      synchronized boolean restartIfStopped(@Nullable String cursor, @Nullable Long maxAgeMs) {
          boolean running = worker != null && worker.isAlive() && !stream.isClosed();
          if (running) {
-            return;
+            return false;
          }
-         String from = !active && watermark != null ? watermark : cursor;
+         String from = cursor != null ? cursor : safeWatermark;
+         abandoned = false;
          active = true;
          consecutiveFailures = 0;
          lastError = null;
          failedSince = null;
          start(from, maxAgeMs);
+         return true;
+      }
+
+      private void advance(String position) {
+         watermark = position;
+         if (!abandoned) {
+            safeWatermark = position;
+         }
       }
 
       Started awaitStarted() {
@@ -403,11 +486,19 @@ public class WebhookRegistry {
                failedSince != null ? failedSince.toString() : null);
       }
 
+      private WebhookException cancelled() {
+         return new WebhookException(Kind.NOT_FOUND, "The webhook subscription was cancelled",
+               Map.of("kind", "subscription"));
+      }
+
+      /** Waits for a concurrent {@link #start} so the stream it opens is closed rather than orphaned. */
       void stop() {
          closed = true;
-         EventStream current = stream;
-         if (current != null) {
-            current.close();
+         synchronized (this) {
+            EventStream current = stream;
+            if (current != null) {
+               current.close();
+            }
          }
       }
 
@@ -430,11 +521,11 @@ public class WebhookRegistry {
                @Override
                public void active(String position, boolean truncated, long heartbeatMs) throws IOException {
                   if (!startedFuture.isDone()) {
-                     watermark = position;
+                     advance(position);
                      startedFuture.complete(new Started(position, truncated));
                   } else if (truncated) {
                      // A gap between refreshes: let the receiver know without waiting for the next refresh.
-                     watermark = position;
+                     advance(position);
                      post(current, "gap", Map.of("type", "gap", "cursor", position));
                   }
                }
@@ -442,9 +533,12 @@ public class WebhookRegistry {
                @Override
                public void event(String eventId, long timestamp, String payload, String position) throws IOException {
                   McpEventsSchema.EventOccurrence occurrence =
-                        converter.toOccurrence(eventName, eventId, timestamp, payload, watermark);
+                        converter.toOccurrence(eventName, eventId, timestamp, payload, safeWatermark);
                   boolean delivered = post(current, null, occurrence);
-                  watermark = position;
+                  if (!delivered) {
+                     abandoned = true;
+                  }
+                  advance(position);
                   if (delivered) {
                      consecutiveFailures = 0;
                   } else if (++consecutiveFailures >= settings.suspendAfter()) {
@@ -455,7 +549,7 @@ public class WebhookRegistry {
 
                @Override
                public void heartbeat(String position) {
-                  watermark = position;
+                  advance(position);
                }
 
                @Override
@@ -471,8 +565,6 @@ public class WebhookRegistry {
          } catch (RuntimeException e) {
             logger.warnf(e, "Webhook delivery of %s failed", id);
             startedFuture.completeExceptionally(e);
-         } finally {
-            current.close();
          }
          boolean wasDelivering = startedFuture.isDone() && !startedFuture.isCompletedExceptionally();
          startedFuture.completeExceptionally(new WebhookException(Kind.INTERNAL, "Delivery stopped", null));

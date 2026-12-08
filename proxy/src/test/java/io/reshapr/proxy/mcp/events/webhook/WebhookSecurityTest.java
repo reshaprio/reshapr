@@ -68,4 +68,30 @@ class WebhookSecurityTest {
       assertTrue(WebhookURLGuard.isGloballyRoutable(InetAddress.getByName("8.8.8.8")));
       assertFalse(WebhookURLGuard.isGloballyRoutable(InetAddress.getByName("100.64.0.1")));
    }
+
+   @Test
+   void verifiedUrlPrefixesMatchOnUrlBoundaries() {
+      assertTrue(WebhookRegistry.matchesPrefix("https://hooks.acme.com/a", "https://hooks.acme.com"));
+      assertTrue(WebhookRegistry.matchesPrefix("https://hooks.acme.com", "https://hooks.acme.com"));
+      assertTrue(WebhookRegistry.matchesPrefix("https://hooks.acme.com/trusted/x?y=1", "https://hooks.acme.com/trusted"));
+      assertTrue(WebhookRegistry.matchesPrefix("https://hooks.acme.com/trusted/x", "https://hooks.acme.com/trusted/"));
+      assertFalse(WebhookRegistry.matchesPrefix("https://hooks.acme.com.evil.com/a", "https://hooks.acme.com"));
+      assertFalse(WebhookRegistry.matchesPrefix("https://hooks.acme.com@evil.com/a", "https://hooks.acme.com"));
+      assertFalse(WebhookRegistry.matchesPrefix("https://hooks.acme.com/trusted-evil", "https://hooks.acme.com/trusted"));
+      assertFalse(WebhookRegistry.matchesPrefix("https://hooks.acme.com/trusted/../evil", "https://hooks.acme.com/trusted"));
+   }
+
+   @Test
+   void ipv6AddressesEmbeddingPrivateIpv4AreRefused() throws Exception {
+      for (String blocked : new String[] {"64:ff9b::127.0.0.1", "64:ff9b::169.254.169.254", "64:ff9b::10.0.0.1",
+            "2002:7f00:0001::", "2002:a9fe:a9fe::1", "::127.0.0.1", "::10.0.0.1", "::", "::1", "64:ff9b:1::1",
+            "2001::1", "2001:db8::1", "fe80::1", "ff02::1", "fd00::1"}) {
+         assertFalse(WebhookURLGuard.isGloballyRoutable(InetAddress.getByName(blocked)), blocked);
+      }
+      assertThrows(WebhookURLGuard.Rejected.class, () -> WebhookURLGuard.check("https://[64:ff9b::7f00:1]/hook", false));
+      for (String allowed : new String[] {"2606:4700:4700::1111", "2001:4860:4860::8888", "64:ff9b::8.8.8.8",
+            "2002:0808:0808::1"}) {
+         assertTrue(WebhookURLGuard.isGloballyRoutable(InetAddress.getByName(allowed)), allowed);
+      }
+   }
 }

@@ -255,6 +255,10 @@ public class McpEventsHandler {
          return error(request, McpSchema.ErrorCodes.INVALID_PARAMS,
                "delivery must be {mode: 'webhook', url, secret}", null);
       }
+      JsonNode ttl = params.path("ttlMs");
+      if (params.has("ttlMs") && !ttl.isNull() && !ttl.isIntegralNumber()) {
+         return error(request, McpSchema.ErrorCodes.INVALID_PARAMS, "ttlMs must be an integer or null", null);
+      }
       Map<String, Object> arguments = arguments(params);
       try {
          AsyncAPIMcpEventConverter.validateArguments(type, arguments);
@@ -262,7 +266,7 @@ public class McpEventsHandler {
                converter, type.name(), arguments, delivery.get("url").asText(), delivery.get("secret").asText(),
                params.path("cursor").isTextual() ? params.get("cursor").asText() : null,
                params.path("maxAgeMs").isNumber() ? params.get("maxAgeMs").asLong() : null,
-               params.has("ttlMs"), params.path("ttlMs").isNumber() ? params.get("ttlMs").asLong() : null));
+               params.has("ttlMs"), ttl.isNull() || ttl.isMissingNode() ? null : ttl.asLong()));
          WebhookRegistry.DeliveryStatus status = grant.status();
          return result(request, new McpEventsSchema.SubscribeResult(McpEventsSchema.RESULT_TYPE_COMPLETE, grant.id(),
                grant.refreshBefore().toString(), grant.cursor(), grant.truncated(),

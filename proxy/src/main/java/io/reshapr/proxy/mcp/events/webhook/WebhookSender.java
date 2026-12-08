@@ -18,6 +18,7 @@ package io.reshapr.proxy.mcp.events.webhook;
 import jakarta.annotation.Nullable;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -48,6 +49,7 @@ final class WebhookSender {
    static final String CHALLENGE_FAILED = "challenge_failed";
 
    private static final int MAX_RESPONSE_CHARS = 1024;
+   private static final int MAX_RESPONSE_BYTES = 4 * MAX_RESPONSE_CHARS;
 
    private final WebhookSettings settings;
    private final HttpClient client;
@@ -85,12 +87,9 @@ final class WebhookSender {
             .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
             .build();
       try {
-         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+         HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
          int status = response.statusCode();
-         String text = response.body() == null ? "" : response.body();
-         if (text.length() > MAX_RESPONSE_CHARS) {
-            text = text.substring(0, MAX_RESPONSE_CHARS);
-         }
+         String text = readBounded(response.body());
          if (status >= 200 && status < 300) {
             return new Outcome(null, false, text);
          }
@@ -133,6 +132,17 @@ final class WebhookSender {
          delay *= 2;
       }
       return outcome != null ? outcome : new Outcome(TIMEOUT, false, "");
+   }
+
+   /** Read at most {@link #MAX_RESPONSE_BYTES}, then close the stream so the rest of the body is never buffered. */
+   private static String readBounded(@Nullable InputStream in) throws IOException {
+      if (in == null) {
+         return "";
+      }
+      try (in) {
+         String text = new String(in.readNBytes(MAX_RESPONSE_BYTES), StandardCharsets.UTF_8);
+         return text.length() > MAX_RESPONSE_CHARS ? text.substring(0, MAX_RESPONSE_CHARS) : text;
+      }
    }
 
    /** Sleep in slices so that an abort is honored promptly. @return false when aborted. */

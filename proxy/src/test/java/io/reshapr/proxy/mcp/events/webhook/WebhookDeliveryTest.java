@@ -75,7 +75,9 @@ class WebhookDeliveryTest {
                "reshapr.gateway.events.webhook.allow-insecure", "true",
                "reshapr.gateway.events.webhook.ttl.min", "1000",
                "reshapr.gateway.events.webhook.retry-base", "50",
-               "reshapr.gateway.events.webhook.max-attempts", "3");
+               "reshapr.gateway.events.webhook.max-attempts", "3",
+               "reshapr.gateway.events.webhook.suspend-after", "2",
+               "reshapr.gateway.events.webhook.max-subscriptions", "1");
       }
    }
 
@@ -289,12 +291,102 @@ class WebhookDeliveryTest {
    }
 
    @Test
+   void refreshAfterSuspensionReportsFailureAndReplaysAbandonedEvents() throws Exception {
+      expose("wh-susp", API_KEY);
+      String params = subscribeParams(SECRET, "");
+      call("wh-susp", API_KEY, "events/subscribe", params).statusCode(200);
+
+      failures.set(Integer.MAX_VALUE);
+      append("{\"orderId\":\"1\"}");
+      append("{\"orderId\":\"2\"}");
+
+      // Refreshes keep reporting a running subscription until the suspension kicks in.
+      long deadline = System.currentTimeMillis() + 15000;
+      io.restassured.response.ValidatableResponse refresh;
+      do {
+         Thread.sleep(200);
+         refresh = call("wh-susp", API_KEY, "events/subscribe", params).statusCode(200);
+      } while (refresh.extract().path("result.deliveryStatus.active").equals(true)
+            && System.currentTimeMillis() < deadline);
+
+      // The failure is reported on the very refresh that restarts delivery, and the cursor does not skip events.
+      refresh.body("result.deliveryStatus.active", equalTo(false))
+            .body("result.deliveryStatus.lastError", notNullValue())
+            .body("result.deliveryStatus.failedSince", notNullValue());
+
+      failures.set(0);
+      events.clear();
+      assertEquals("1", next().json().get("data").get("orderId").asText());
+      assertEquals("2", next().json().get("data").get("orderId").asText());
+
+      call("wh-susp", API_KEY, "events/subscribe", params).statusCode(200)
+            .body("result.deliveryStatus.active", equalTo(true))
+            .body("result.deliveryStatus.lastError", equalTo(null));
+      call("wh-susp", API_KEY, "events/unsubscribe", "\"name\":\"orderCreated\",\"delivery\":{\"url\":\"" + url + "\"}")
+            .statusCode(200);
+   }
+
+   @Test
+   void fullExpositionIsRefusedBeforeAnyVerificationRequest() {
+      expose("wh-full", API_KEY);
+      call("wh-full", API_KEY, "events/subscribe", subscribeParams(SECRET, "")).statusCode(200);
+      assertEquals(1, controls.size());
+
+      String other = url;
+      url = other + "?other=1";
+      try {
+         call("wh-full", API_KEY, "events/subscribe", subscribeParams(SECRET, "")).body("error.code", equalTo(-32025));
+      } finally {
+         url = other;
+      }
+      assertEquals(1, controls.size(), "no verification request is sent when the exposition is full");
+      call("wh-full", API_KEY, "events/unsubscribe", "\"name\":\"orderCreated\",\"delivery\":{\"url\":\"" + url + "\"}")
+            .statusCode(200);
+   }
+
+   @Test
+   void concurrentUnsubscribeLeavesNoOrphanStream() throws Exception {
+      expose("wh-race", API_KEY);
+      String params = subscribeParams(SECRET, "");
+      String unsubscribe = "\"name\":\"orderCreated\",\"delivery\":{\"url\":\"" + url + "\"}";
+      try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+         for (int i = 0; i < 15; i++) {
+            var subscribing = executor.submit(() -> call("wh-race", API_KEY, "events/subscribe", params));
+            var unsubscribing = executor.submit(() -> {
+               Thread.sleep(ThreadLocalRandomHolder.next());
+               return call("wh-race", API_KEY, "events/unsubscribe", unsubscribe);
+            });
+            subscribing.get(20, TimeUnit.SECONDS);
+            unsubscribing.get(20, TimeUnit.SECONDS);
+            call("wh-race", API_KEY, "events/unsubscribe", unsubscribe);
+            assertEquals(0, webhooks.size());
+         }
+      }
+      // An orphaned stream would still deliver to the endpoint.
+      events.clear();
+      append("{\"orderId\":\"race\"}");
+      assertNull(events.poll(1, TimeUnit.SECONDS), "no stream may survive the unsubscribe");
+   }
+
+   private static final class ThreadLocalRandomHolder {
+      static long next() {
+         return java.util.concurrent.ThreadLocalRandom.current().nextLong(0, 30);
+      }
+   }
+
+   @Test
    void rejectsInvalidRequests() {
       expose("wh-bad", API_KEY);
       expose("wh-open", null);
 
       // No user id: an exposition without authentication cannot offer webhook.
       call("wh-open", null, "events/subscribe", subscribeParams(SECRET, "")).body("error.code", equalTo(-32024));
+      // A ttlMs that is not an integer is rejected instead of silently granting the longest TTL.
+      call("wh-bad", API_KEY, "events/subscribe", subscribeParams(SECRET, ",\"ttlMs\":\"not-a-number\""))
+            .body("error.code", equalTo(-32602));
+      call("wh-bad", API_KEY, "events/subscribe", subscribeParams(SECRET, ",\"ttlMs\":1.5"))
+            .body("error.code", equalTo(-32602));
+      assertEquals(0, webhooks.size());
       // The secret must be a Standard Webhooks one.
       call("wh-bad", API_KEY, "events/subscribe", subscribeParams("not-a-secret", "")).body("error.code", equalTo(-32602));
       // Unknown event, bad arguments.

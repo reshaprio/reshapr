@@ -90,9 +90,52 @@ public final class WebhookURLGuard {
                && b0 < 240;                                  // reserved and broadcast
       }
       if (address instanceof Inet6Address) {
-         int b0 = a[0] & 0xff;
-         return (b0 & 0xfe) != 0xfc;                         // fc00::/7 unique local
+         return isGloballyRoutableV6(a);
       }
       return true;
+   }
+
+   /** IPv6: only global unicast, and the IPv4 an address embeds (NAT64, 6to4) must be routable itself. */
+   private static boolean isGloballyRoutableV6(byte[] a) {
+      if (prefixIsZero(a, 12)) {
+         return false;                                       // ::/96 IPv4-compatible, unspecified, loopback
+      }
+      if (a[0] == 0x00 && a[1] == 0x64 && (a[2] & 0xff) == 0xff && (a[3] & 0xff) == 0x9b) {
+         // 64:ff9b::/96 NAT64 maps to the embedded IPv4; 64:ff9b:1::/48 is local-use
+         return prefixIsZero(a, 4, 12) && embeddedV4Routable(a, 12);
+      }
+      int b0 = a[0] & 0xff;
+      int b1 = a[1] & 0xff;
+      if ((b0 & 0xe0) != 0x20) {
+         return false;                                       // outside 2000::/3: ULA, link-local, multicast...
+      }
+      if (b0 == 0x20 && b1 == 0x02) {
+         return embeddedV4Routable(a, 2);                    // 2002::/16 6to4
+      }
+      return !(b0 == 0x20 && b1 == 0x01 && (a[2] & 0xfe) == 0)                              // 2001::/23 (Teredo...)
+            && !(b0 == 0x20 && b1 == 0x01 && a[2] == 0x0d && (a[3] & 0xff) == 0xb8)        // 2001:db8::/32 docs
+            && !(b0 == 0x3f && (b1 & 0xf0) == 0xf0)                                         // 3fff::/20 docs
+            && !(b0 == 0x5f);                                                               // 5f00::/8 SRv6 SIDs
+   }
+
+   private static boolean prefixIsZero(byte[] a, int length) {
+      return prefixIsZero(a, 0, length);
+   }
+
+   private static boolean prefixIsZero(byte[] a, int from, int to) {
+      for (int i = from; i < to; i++) {
+         if (a[i] != 0) {
+            return false;
+         }
+      }
+      return true;
+   }
+
+   private static boolean embeddedV4Routable(byte[] a, int offset) {
+      try {
+         return isGloballyRoutable(InetAddress.getByAddress(new byte[] {a[offset], a[offset + 1], a[offset + 2], a[offset + 3]}));
+      } catch (UnknownHostException _) {
+         return false;
+      }
    }
 }
