@@ -34,6 +34,6 @@ export const GET: RequestHandler = async () => {
   const callbackUrl = `${publicUrl}/api/auth/callback/oidc`;
   const oidcUrl = `${ctrlPublicUrl}/auth/login/oidc?redirect_uri=${encodeURIComponent(callbackUrl)}`;
 
-  redirect(302, oidcUrl);
+  redirect(302, oidcUrl, { external: [new URL(ctrlPublicUrl).origin] });
 };
 

@@ -147,6 +147,7 @@ jobs:
         run: |
           npm run check
           npm run build
+          node --test tests/*.test.mjs
 
   container-images-build:
     needs:
