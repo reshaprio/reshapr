@@ -28,10 +28,12 @@ Design: [docs/design-mcp-events.md](../../docs/design-mcp-events.md).
 
 Prerequisites: Docker, `jq`, `curl`. The scripts talk to Redpanda through `docker exec ... rpk`.
 
+For a step-by-step lab verified on `1.3.0`, see [Expose Kafka events to an MCP client](https://reshapr.io/docs/how-to-guides/expose-kafka-events/).
+
 ## Run it
 
-1. Start the platform (control plane + gateway) as in [BUILD.md](../../BUILD.md) / `install/`.
-   The gateway must be built from this branch (Kafka client + `ASYNC` support).
+1. Start the platform (control plane + gateway) with reShapr `1.3.0` or later: `reshapr run`, or as in
+   [BUILD.md](../../BUILD.md) / `install/` when you build from source.
    - Gateway on the host (`./mvnw quarkus:dev` in `proxy/`): broker = `kafka://localhost:19092`.
    - Gateway in Docker: attach it to the `reshapr-events` network and use `kafka://redpanda:29092`.
 2. Start the broker:
@@ -40,7 +42,7 @@ Prerequisites: Docker, `jq`, `curl`. The scripts talk to Redpanda through `docke
    ```
 3. Import and expose the service:
    ```sh
-   reshapr import -f dev/events-demo/orders-asyncapi.yaml --be 'kafka://localhost:19092'
+   reshapr import -f dev/mcp-events/orders-asyncapi.yaml --be 'kafka://localhost:19092'
    ```
    To only receive the events of one organization, use the endpoint filter:
    `--be 'kafka://localhost:19092?filter=json:$.org==foobar'`.
@@ -81,7 +83,7 @@ and restart the script with a stored cursor to replay what happened meanwhile (b
 
 Webhook delivery requires an authenticated exposition, so import with an API key (the CLI prints it once):
 ```sh
-reshapr import -f dev/events-demo/orders-asyncapi.yaml --be 'kafka://localhost:19092' --apiKey
+reshapr import -f dev/mcp-events/orders-asyncapi.yaml --be 'kafka://localhost:19092' --apiKey
 ```
 The demo callback is a local http endpoint, which the gateway refuses by default (https and public addresses only).
 Start the gateway in development with the opt-out:
