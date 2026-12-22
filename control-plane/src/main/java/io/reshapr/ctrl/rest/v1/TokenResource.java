@@ -98,7 +98,11 @@ public class TokenResource {
    @Path("/apiTokens/{tokenId}")
    public Response deleteApiToken(@PathParam("tokenId") String tokenId) {
       logger.debugf("Deleting API token with id %s", tokenId);
-      ApiToken apiToken = apiTokenRepository.findById(tokenId);
+      String organizationId = securityIdentity.getAttribute(ReshaprTenantResolver.TENANT_ID_CONTEXT_KEY);
+      ApiToken apiToken = tokenManagerService.getApiTokens(organizationId).stream()
+            .filter(token -> token.id.equals(tokenId))
+            .findFirst()
+            .orElse(null);
       if (apiToken == null) {
          return Response.status(Response.Status.NOT_FOUND).build();
       }

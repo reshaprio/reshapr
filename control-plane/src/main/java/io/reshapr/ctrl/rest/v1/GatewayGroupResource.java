@@ -78,7 +78,10 @@ public class GatewayGroupResource {
    @Produces(MediaType.APPLICATION_JSON)
    public Response getGatewayGroups(@PathParam("id") String id) {
       logger.debugf("Getting GatewayGroup with id %s", id);
-      GatewayGroup gatewayGroup = gatewayGroupRepository.findById(id);
+      GatewayGroup gatewayGroup = managerService.getAvailableGatewayGroups().stream()
+            .filter(group -> group.id.equals(id))
+            .findFirst()
+            .orElse(null);
       if (gatewayGroup == null) {
          return Response.status(Response.Status.NOT_FOUND).build();
       }
@@ -114,7 +117,8 @@ public class GatewayGroupResource {
    @Produces(MediaType.APPLICATION_JSON)
    public Response updateGatewayGroup(@PathParam("id") String id,  @Valid GatewayGroupDTO gatewayGroupDTO) {
       logger.debugf("Updating GatewayGroup with id %s", id);
-      GatewayGroup gatewayGroup = gatewayGroupRepository.findById(id);
+      GatewayGroup gatewayGroup = gatewayGroupRepository.findOwnedWithId(
+            securityIdentity.getAttribute(ReshaprTenantResolver.TENANT_ID_CONTEXT_KEY), id);
       if (gatewayGroup == null) {
          return Response.status(Response.Status.NOT_FOUND).build();
       }
@@ -134,7 +138,8 @@ public class GatewayGroupResource {
    @Path("/{id}")
    public Response deleteGatewayGroup(@PathParam("id") String id) {
       logger.debugf("Deleting GatewayGroup with id %s", id);
-      GatewayGroup gatewayGroup = gatewayGroupRepository.findById(id);
+      GatewayGroup gatewayGroup = gatewayGroupRepository.findOwnedWithId(
+            securityIdentity.getAttribute(ReshaprTenantResolver.TENANT_ID_CONTEXT_KEY), id);
       if (gatewayGroup == null) {
          return Response.status(Response.Status.NOT_FOUND).build();
       }

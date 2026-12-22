@@ -159,5 +159,58 @@ class GatewayGroupResourceTest {
             .getList("$");
       assertTrue(tokens.isEmpty());
    }
-}
 
+   @Test
+   void gatewayGroupOfAnotherOrganizationIsNotAccessible() {
+      String owner = "test-org-" + UUID.randomUUID();
+      String intruder = "test-org-" + UUID.randomUUID();
+      seedGatewayGroupQuota(owner, 1L);
+      String ownerToken = signToken(owner);
+      String intruderToken = signToken(intruder);
+      String groupId = createGroup(ownerToken, "gg-private");
+
+      given().header("Authorization", "Bearer " + intruderToken)
+            .when().get("/api/v1/gatewayGroups/{id}", groupId)
+            .then().statusCode(404);
+      given().header("Authorization", "Bearer " + intruderToken)
+            .contentType(ContentType.JSON)
+            .body(new GatewayGroupDTO(null, null, "pwned", Map.of("x", "y")))
+            .when().put("/api/v1/gatewayGroups/{id}", groupId)
+            .then().statusCode(404);
+      given().header("Authorization", "Bearer " + intruderToken)
+            .when().delete("/api/v1/gatewayGroups/{id}", groupId)
+            .then().statusCode(404);
+
+      // The owner still sees the group, unchanged.
+      JsonPath json = given().header("Authorization", "Bearer " + ownerToken)
+            .when().get("/api/v1/gatewayGroups/{id}", groupId)
+            .then().statusCode(200).extract().jsonPath();
+      assertEquals("gg-private", json.getString("name"));
+      assertEquals(owner, json.getString("organizationId"));
+   }
+
+   @Test
+   void ownerCanUpdateItsOwnGatewayGroup() {
+      String owner = "test-org-" + UUID.randomUUID();
+      seedGatewayGroupQuota(owner, 1L);
+      String ownerToken = signToken(owner);
+      String groupId = createGroup(ownerToken, "gg-update");
+
+      given().header("Authorization", "Bearer " + ownerToken)
+            .contentType(ContentType.JSON)
+            .body(new GatewayGroupDTO(null, null, "gg-renamed", Map.of("a", "b")))
+            .when().put("/api/v1/gatewayGroups/{id}", groupId)
+            .then().statusCode(200)
+            .body("name", org.hamcrest.Matchers.equalTo("gg-renamed"));
+   }
+
+   private String createGroup(String bearerToken, String name) {
+      return given()
+            .header("Authorization", "Bearer " + bearerToken)
+            .contentType(ContentType.JSON)
+            .body(new GatewayGroupDTO(null, null, name, Map.of("team", name)))
+            .when().post("/api/v1/gatewayGroups")
+            .then().statusCode(201)
+            .extract().jsonPath().getString("id");
+   }
+}

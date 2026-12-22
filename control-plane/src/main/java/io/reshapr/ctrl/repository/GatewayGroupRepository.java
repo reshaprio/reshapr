@@ -30,6 +30,10 @@ import java.util.List;
 @ApplicationScoped
 public class GatewayGroupRepository implements PanacheRepositoryBase<GatewayGroup, String> {
 
+   public GatewayGroup findOwnedWithId(String organizationId, String id) {
+      return find("organizationId = ?1 and id = ?2", organizationId, id).firstResult();
+   }
+
    public List<GatewayGroup> findOwnedAndWithIds(String organizationId, List<String> ids) {
       return find("organizationId = ?1 or id in ?2", Sort.ascending("name"), organizationId, ids).list();
    }
