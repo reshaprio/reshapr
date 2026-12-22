@@ -248,7 +248,7 @@ public class ReshaprCustomToolsMcpToolConverter extends McpToolConverter {
          return customToolNode.path("description").asText();
       }
       // Else delegate to protocol specific tool.
-      return protocolToolConverter.getToolName(operation);
+      return protocolToolConverter.getToolDescription(operation);
    }
 
    @Override
