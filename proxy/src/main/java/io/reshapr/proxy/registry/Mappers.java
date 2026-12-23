@@ -93,6 +93,7 @@ public interface Mappers {
    public OAuth2ClientConfigurationEntry toOAuth2ClientConfigurationEntry(OAuth2ClientConfiguration oauth2ClientConfiguration);
 
    @Mapping(target = "relatedSecrets", expression = "java(toRelatedSecretsMap(artifact.getRelatedSecretsList()))")
+   @Mapping(target = "contentDigest", ignore = true)
    public ArtifactEntry toArtifactEntry(Artifact artifact);
 
    /** Index an artifact's related secrets by name once when updating the registry. */

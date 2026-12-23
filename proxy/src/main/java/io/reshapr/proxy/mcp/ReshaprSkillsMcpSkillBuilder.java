@@ -215,14 +215,8 @@ public class ReshaprSkillsMcpSkillBuilder implements McpSkillBuilder {
          if (!ArtifactEntryType.RESHAPR_SKILLS.equals(artifact.type())) {
             continue;
          }
-         Object cached = workCache.get(artifact.id(), DEFS_CACHE_KEY);
-         List<SkillDefinition> definitions;
-         if (cached instanceof List<?> list) {
-            definitions = (List<SkillDefinition>) list;
-         } else {
-            definitions = parseDefinitions(artifact);
-            workCache.set(artifact.id(), DEFS_CACHE_KEY, definitions);
-         }
+         List<SkillDefinition> definitions = (List<SkillDefinition>) workCache.computeIfAbsent(artifact,
+               DEFS_CACHE_KEY, () -> parseDefinitions(artifact));
          // First declaring artifact wins on collision.
          for (SkillDefinition definition : definitions) {
             merged.putIfAbsent(definition.skillFileUri(), definition);

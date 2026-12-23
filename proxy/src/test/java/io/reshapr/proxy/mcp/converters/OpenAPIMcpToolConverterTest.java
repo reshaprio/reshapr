@@ -143,7 +143,7 @@ class OpenAPIMcpToolConverterTest {
       converterA.getInputSchema(op);
 
       // The parsed spec is now cached under the artifact id (not the exposition/service).
-      Object cachedSchema = cache.get("shared-art", "oapimcptc-schema");
+      Object cachedSchema = cache.get(artifact1, "oapimcptc-schema");
       assertNotNull(cachedSchema, "spec should be cached under the artifact id");
 
       // Exposition #2 (different service context B) referencing the SAME artifact id and content.
@@ -159,7 +159,7 @@ class OpenAPIMcpToolConverterTest {
       converterB.getInputSchema(op);
 
       // Same cached instance is reused: converter B did not re-parse (no cache overwrite happened).
-      assertSame(cachedSchema, cache.get("shared-art", "oapimcptc-schema"),
+      assertSame(cachedSchema, cache.get(artifact1, "oapimcptc-schema"),
             "the second exposition must reuse the shared cache entry keyed by artifact id");
    }
 

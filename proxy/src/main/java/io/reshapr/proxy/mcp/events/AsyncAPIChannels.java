@@ -64,7 +64,7 @@ public final class AsyncAPIChannels {
       if (artifact == null || artifact.type() != ArtifactEntryType.ASYNC_API_SPEC) {
          return null;
       }
-      return (AsyncAPIDocument) workCache.computeIfAbsent(artifact.id(), CACHE_KEY, () -> AsyncAPIDocument.parse(artifact.content()));
+      return (AsyncAPIDocument) workCache.computeIfAbsent(artifact, CACHE_KEY, () -> AsyncAPIDocument.parse(artifact.content()));
    }
 
    /** All the channels of the operations that the configuration plan exposes. */
@@ -93,18 +93,10 @@ public final class AsyncAPIChannels {
 
    /** The channel of an operation, or null if the operation is unknown or not a channel. */
    public static ChannelInfo getChannelForOperation(ExpositionEntry exposition, OperationEntry operation, AsyncAPIDocument document, WorkCache workCache) {
-      String major = exposition.mainArtifact().id();
       String minor = CACHE_KEY + "-" + operation.name();
-      Object value = workCache.get(major, minor);
-      if (value instanceof ChannelInfo channel) {
-         logger.tracef("Got a cached value of ChannelInfo for service '%s' and operation '%s'", exposition.service().id(), operation.name());
-         return channel;
-      }
-
-      // Compute new value to cache.
-      logger.debugf("Need to build the ChannelInfo for service '%s' and operation '%s'", exposition.service().id(), operation.name());
-      ChannelInfo channel = document.getChannelForOperation(operation.name());
-      workCache.set(major, minor, channel);
-      return channel;
+      return (ChannelInfo) workCache.computeIfAbsent(exposition.mainArtifact(), minor, () -> {
+         logger.debugf("Need to build the ChannelInfo for service '%s' and operation '%s'", exposition.service().id(), operation.name());
+         return document.getChannelForOperation(operation.name());
+      });
    }
 }

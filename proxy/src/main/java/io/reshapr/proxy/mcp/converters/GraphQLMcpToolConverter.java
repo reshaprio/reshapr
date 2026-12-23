@@ -158,11 +158,10 @@ public class GraphQLMcpToolConverter extends McpToolConverter {
 
    /** Get (or build once) the parsed Document. */
    private Document getDocument() throws Exception {
-      String major = artifact.id();
       String minor = CACHE_KEYS_PREFIX + "document";
       // Single-flight: parse the (potentially large) schema at most once per artifact, even under
       // concurrent access, to avoid a thundering herd of concurrent parses exhausting the heap.
-      return (Document) workCache.computeIfAbsent(major, minor, () -> {
+      return (Document) workCache.computeIfAbsent(artifact, minor, () -> {
          logger.debugf("Need to build the Document for service '%s'", service.id());
          return new Parser().parseDocument(artifact.content());
       });
@@ -170,10 +169,9 @@ public class GraphQLMcpToolConverter extends McpToolConverter {
 
    /** Get (or build once) the name-indexed views over the document. */
    private DocumentIndex getDocumentIndex(Document document) {
-      String major = artifact.id();
       String minor = CACHE_KEYS_PREFIX + "index";
       // Single-flight: build the index at most once per artifact, even under concurrent access.
-      return (DocumentIndex) workCache.computeIfAbsent(major, minor, () -> {
+      return (DocumentIndex) workCache.computeIfAbsent(artifact, minor, () -> {
          // Compute new value to cache: single pass over the document definitions.
          logger.debugf("Need to build the DocumentIndex for service '%s'", service.id());
          Map<String, FieldDefinition> operationDefinitions = new HashMap<>();
@@ -204,10 +202,9 @@ public class GraphQLMcpToolConverter extends McpToolConverter {
 
    /** */
    private ObjectNode getInputSchemaNode(OperationEntry operation) {
-      String major = artifact.id();
       String minor = CACHE_KEYS_PREFIX + operation.hashCode() + "-schema";
       // Single-flight: build the input schema at most once per operation, even under concurrent access.
-      return (ObjectNode) workCache.computeIfAbsent(major, minor, () -> {
+      return (ObjectNode) workCache.computeIfAbsent(artifact, minor, () -> {
          // Compute new value to cache.
          logger.debugf("Need to build the InputSchemaNode for service '%s' and operation '%s'", service.id(), operation.name());
          ObjectNode inputSchemaNode = mapper.createObjectNode();
@@ -535,10 +532,9 @@ public class GraphQLMcpToolConverter extends McpToolConverter {
     * output type, built once per operation and cached as a plain string in the WorkCache.
     */
    private String getOutputFieldsSkeleton(Document graphqlDocument, FieldDefinition operationDefinition) {
-      String major = artifact.id();
       String minor = CACHE_KEYS_PREFIX + operationDefinition.getName() + "-output-fields";
       // Single-flight: build the skeleton at most once per operation, even under concurrent access.
-      return (String) workCache.computeIfAbsent(major, minor, () -> {
+      return (String) workCache.computeIfAbsent(artifact, minor, () -> {
          logger.debugf("Need to build the output fields skeleton for operation '%s'", operationDefinition.getName());
          StringBuilder builder = new StringBuilder();
          TypeInfo operationOutputTypeInfo = TypeInfo.typeInfo(operationDefinition.getType());
@@ -559,10 +555,9 @@ public class GraphQLMcpToolConverter extends McpToolConverter {
     * built once per relation type and cached as a plain string in the WorkCache.
     */
    private String getRelationFieldsSkeleton(Document graphqlDocument, ObjectTypeDefinition relationTypeDef) {
-      String major = artifact.id();
       String minor = CACHE_KEYS_PREFIX + relationTypeDef.getName() + "-relation-fields";
       // Single-flight: build the skeleton at most once per relation type, even under concurrent access.
-      return (String) workCache.computeIfAbsent(major, minor, () -> {
+      return (String) workCache.computeIfAbsent(artifact, minor, () -> {
          logger.debugf("Need to build the relation fields skeleton for type '%s'", relationTypeDef.getName());
          // Start fetching its properties and initialize a set to track and avoid cycles.
          Set<String> fetchingTypes = new HashSet<>();

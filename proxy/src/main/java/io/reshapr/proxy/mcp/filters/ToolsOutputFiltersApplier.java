@@ -139,7 +139,7 @@ public class ToolsOutputFiltersApplier {
 
    /**
     * Retrieve the aggregated {@code filters} object node across <b>all</b> attached ToolsOutputFilters
-    * artifacts. Each artifact is parsed and cached individually (keyed by its id); the per-tool filter
+    * artifacts. Each artifact is parsed and cached individually (keyed by its id and content); the per-tool filter
     * definitions are merged by tool name (first declaring artifact wins on collision, deterministic by
     * attachment order). Returns null when no attached artifact declares any filter.
     */
@@ -166,23 +166,16 @@ public class ToolsOutputFiltersApplier {
       return merged.isEmpty() ? null : merged;
    }
 
-   /** Parse and cache (keyed by artifact id) the {@code filters} sub-node of a single ToolsOutputFilters artifact. */
+   /** Parse and cache (keyed by artifact version) the {@code filters} sub-node of a single ToolsOutputFilters artifact. */
    private @Nullable JsonNode getFiltersNodeForArtifact(ArtifactEntry artifact) {
-      if (workCache.get(artifact.id(), CACHE_KEYS_PREFIX) instanceof JsonNode cached) {
-         logger.tracef("Got a cached value of ToolsOutputFilters JsonNode for artifact '%s'", artifact.id());
-         return cached;
-      }
-      try {
-         JsonNode artifactNode = YAML_MAPPER.readTree(artifact.content());
-         JsonNode filtersNode = artifactNode.get("filters");
-         if (filtersNode != null) {
-            workCache.set(artifact.id(), CACHE_KEYS_PREFIX, filtersNode);
+      return (JsonNode) workCache.computeIfAbsent(artifact, CACHE_KEYS_PREFIX, () -> {
+         try {
+            return YAML_MAPPER.readTree(artifact.content()).get("filters");
+         } catch (Exception e) {
+            logger.errorf(e, "Cannot read Reshapr ToolsOutputFilters artifact '%s' for service '%s'", artifact.id(), service.id());
+            return null;
          }
-         return filtersNode;
-      } catch (Exception e) {
-         logger.errorf(e, "Cannot read Reshapr ToolsOutputFilters artifact '%s' for service '%s'", artifact.id(), service.id());
-         return null;
-      }
+      });
    }
 
    /**

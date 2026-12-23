@@ -122,7 +122,7 @@ class ReshaprPromptsMcpPromptBuilder implements McpPromptBuilder {
 
    /**
     * Get the aggregated root JsonNode of prompt definitions across <b>all</b> attached Prompts artifacts.
-    * Each artifact is parsed and cached individually (keyed by its id); the resulting {@code prompts} nodes
+    * Each artifact is parsed and cached individually (keyed by its id and content); the resulting {@code prompts} nodes
     * are merged by prompt name (first declaring artifact wins on collision, deterministic by attachment
     * order). Returns null when no attached Prompts artifact declares any prompt.
     */
@@ -149,22 +149,15 @@ class ReshaprPromptsMcpPromptBuilder implements McpPromptBuilder {
       return merged.isEmpty() ? null : merged;
    }
 
-   /** Parse and cache (keyed by artifact id) the {@code prompts} sub-node of a single Prompts artifact. */
+   /** Parse and cache (keyed by artifact version) the {@code prompts} sub-node of a single Prompts artifact. */
    private @Nullable JsonNode getPromptsNodeForArtifact(ArtifactEntry artifact) {
-      if (workCache.get(artifact.id(), CACHE_KEYS_PREFIX) instanceof JsonNode cached) {
-         logger.tracef("Got a cached value of Prompts JsonNode for artifact '%s'", artifact.id());
-         return cached;
-      }
-      try {
-         JsonNode artifactNode = YAML_MAPPER.readTree(artifact.content());
-         JsonNode promptsNode = artifactNode.get("prompts");
-         if (promptsNode != null) {
-            workCache.set(artifact.id(), CACHE_KEYS_PREFIX, promptsNode);
+      return (JsonNode) workCache.computeIfAbsent(artifact, CACHE_KEYS_PREFIX, () -> {
+         try {
+            return YAML_MAPPER.readTree(artifact.content()).get("prompts");
+         } catch (Exception e) {
+            logger.errorf(e, "Cannot read Reshapr Prompts artifact '%s' for service '%s'", artifact.id(), service.id());
+            return null;
          }
-         return promptsNode;
-      } catch (Exception e) {
-         logger.errorf(e, "Cannot read Reshapr Prompts artifact '%s' for service '%s'", artifact.id(), service.id());
-         return null;
-      }
+      });
    }
 }

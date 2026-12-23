@@ -15,6 +15,8 @@
  */
 package io.reshapr.proxy.mcp;
 
+import io.reshapr.proxy.registry.ArtifactEntry;
+
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -72,6 +74,33 @@ public class WorkCache {
    public Object computeIfAbsent(String major, String minor, Supplier<Object> loader) {
       String key = major + "_" + minor;
       return cache.get(key, k -> loader.get());
+   }
+
+   /**
+    * Same as {@link #computeIfAbsent(String, String, Supplier)} for a value derived from the given version (id and
+    * content) of an artifact. The loader must not itself compute another entry of this cache.
+    */
+   public Object computeIfAbsent(ArtifactEntry artifact, String minor, Supplier<Object> loader) {
+      return computeIfAbsent(artifactMajor(artifact), minor, loader);
+   }
+
+   /** Cache a value derived from the given version (id and content) of an artifact. */
+   public void set(ArtifactEntry artifact, String minor, Object value) {
+      set(artifactMajor(artifact), minor, value);
+   }
+
+   /** Get a value derived from the given version (id and content) of an artifact. */
+   public Object get(ArtifactEntry artifact, String minor) {
+      return get(artifactMajor(artifact), minor);
+   }
+
+   /**
+    * A call started before an artifact update still holds the previous content and may cache it after the
+    * invalidation: the digest keeps it from being served to calls using the new content. The id stays first so that
+    * {@link #invalidateMajor(String)} evicts all the versions of an artifact.
+    */
+   private static String artifactMajor(ArtifactEntry artifact) {
+      return artifact.id() + "_" + artifact.contentDigest();
    }
 
    public long size() {

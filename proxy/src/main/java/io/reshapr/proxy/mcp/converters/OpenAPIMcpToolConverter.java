@@ -39,6 +39,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.smallrye.mutiny.Uni;
 import org.jboss.logging.Logger;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -213,19 +215,14 @@ public class OpenAPIMcpToolConverter extends McpToolConverter {
 
    /** Get the root schema node for the OpenAPI artifact. */
    private JsonNode getSchemaNode() throws Exception {
-      String major = artifact.id();
-      String minor = CACHE_KEYS_PREFIX + "schema";
-      Object value = workCache.get(major, minor);
-      if (value instanceof JsonNode schemaNode) {
-         logger.tracef("Got a cached value of SchemaNode for service '%s'", service.id());
-         return schemaNode;
-      }
-
-      // Compute new value to cache.
-      logger.debugf("Need to build the SchemaNode for service '%s'", service.id());
-      JsonNode schemaNode = JsonNodeConverter.getJsonNode(artifact.content());
-      workCache.set(major, minor, schemaNode);
-      return schemaNode;
+      return (JsonNode) workCache.computeIfAbsent(artifact, CACHE_KEYS_PREFIX + "schema", () -> {
+         logger.debugf("Need to build the SchemaNode for service '%s'", service.id());
+         try {
+            return JsonNodeConverter.getJsonNode(artifact.content());
+         } catch (IOException e) {
+            throw new UncheckedIOException(e);
+         }
+      });
    }
 
    /** Get the operation node for this operation. */
@@ -245,9 +242,9 @@ public class OpenAPIMcpToolConverter extends McpToolConverter {
 
    /** */
    private ObjectNode getInputSchemaNode(OperationEntry operation) {
-      String major = artifact.id();
       String minor = CACHE_KEYS_PREFIX + operation.hashCode() + "-schema";
-      Object value = workCache.get(major, minor);
+      // No computeIfAbsent here: building the value computes the SchemaNode entry, and nested computations are unsafe.
+      Object value = workCache.get(artifact, minor);
       if (value instanceof ObjectNode inputSchemaNode) {
          logger.tracef("Got a cached value of InputSchemaNode for service '%s' and operation '%s'", service.id(), operation.name());
          return inputSchemaNode;
@@ -313,7 +310,7 @@ public class OpenAPIMcpToolConverter extends McpToolConverter {
       } catch (Exception e) {
          logger.error("Exception while trying to get input schema", e);
       }
-      workCache.set(major, minor, inputSchemaNode);
+      workCache.set(artifact, minor, inputSchemaNode);
       return inputSchemaNode;
    }
 

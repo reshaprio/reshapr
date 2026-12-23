@@ -115,6 +115,19 @@ class AsyncAPIMcpToolConverterTest {
    }
 
    @Test
+   void inputSchemaIsBuiltOnceAndCached() {
+      OperationEntry operation = op("createOrder");
+      String minor = "aapimcptc-" + operation.hashCode() + "-schema";
+
+      McpSchema.JsonSchema schema = converter.getInputSchema(operation);
+      Object cached = workCache.get(exposition.mainArtifact(), minor);
+      assertNotNull(cached);
+
+      assertEquals(schema, converter.getInputSchema(operation));
+      assertSame(cached, workCache.get(exposition.mainArtifact(), minor));
+   }
+
+   @Test
    void nonObjectPayloadIsWrappedInAPayloadArgument() throws Exception {
       McpSchema.JsonSchema schema = converter.getInputSchema(op("addNote"));
       assertEquals(List.of("payload"), schema.required());

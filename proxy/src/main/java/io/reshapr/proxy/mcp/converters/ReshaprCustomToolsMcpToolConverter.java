@@ -391,7 +391,7 @@ public class ReshaprCustomToolsMcpToolConverter extends McpToolConverter {
 
    /**
     * Retrieve the aggregated {@code customTools} node across <b>all</b> attached CustomTools artifacts. Each
-    * artifact is parsed and cached individually (keyed by its id); the tool definitions are merged by tool
+    * artifact is parsed and cached individually (keyed by its id and content); the tool definitions are merged by tool
     * name (first declaring artifact wins on collision, deterministic by attachment order). Returns null when
     * no attached artifact declares any custom tool.
     */
@@ -418,23 +418,16 @@ public class ReshaprCustomToolsMcpToolConverter extends McpToolConverter {
       return merged.isEmpty() ? null : merged;
    }
 
-   /** Parse and cache (keyed by artifact id) the {@code customTools} sub-node of a single CustomTools artifact. */
+   /** Parse and cache (keyed by artifact version) the {@code customTools} sub-node of a single CustomTools artifact. */
    private @Nullable JsonNode getCustomToolsNodeForArtifact(ArtifactEntry artifact) {
-      if (workCache.get(artifact.id(), CACHE_KEYS_PREFIX) instanceof JsonNode cached) {
-         logger.tracef("Got a cached value of CustomTools JsonNode for artifact '%s'", artifact.id());
-         return cached;
-      }
-      try {
-         JsonNode artifactNode = YAML_MAPPER.readTree(artifact.content());
-         JsonNode customToolsNode = artifactNode.get("customTools");
-         if (customToolsNode != null) {
-            workCache.set(artifact.id(), CACHE_KEYS_PREFIX, customToolsNode);
+      return (JsonNode) workCache.computeIfAbsent(artifact, CACHE_KEYS_PREFIX, () -> {
+         try {
+            return YAML_MAPPER.readTree(artifact.content()).get("customTools");
+         } catch (Exception e) {
+            logger.errorf(e, "Cannot read Reshapr CustomTools artifact '%s' for service '%s'", artifact.id(), exposition.service().id());
+            return null;
          }
-         return customToolsNode;
-      } catch (Exception e) {
-         logger.errorf(e, "Cannot read Reshapr CustomTools artifact '%s' for service '%s'", artifact.id(), exposition.service().id());
-         return null;
-      }
+      });
    }
 
    /** Returns true if the provided name matches a tool name within the `customTools` node. */

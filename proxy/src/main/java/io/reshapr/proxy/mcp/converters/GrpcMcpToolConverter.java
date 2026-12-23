@@ -129,31 +129,22 @@ public class GrpcMcpToolConverter extends McpToolConverter {
 
    /** */
    private Descriptors.ServiceDescriptor getServiceDescriptor() {
-      String major = artifact.id();
-      String minor = CACHE_KEYS_PREFIX + "sd";
-      Object value = workCache.get(major, minor);
-      if (value instanceof Descriptors.ServiceDescriptor serviceDescriptor) {
-         logger.debugf("Got a cached value of ServiceDescriptor for service '%s'", service.id());
-         return serviceDescriptor;
-      }
-      // Compute new value to cache.
-      logger.debugf("Need to build the ServiceDescriptor for service '%s'", service.id());
-
-      Descriptors.ServiceDescriptor sd = null;
-      try {
-         sd = GrpcUtil.findServiceDescriptor(artifact.content(), service.name());
-         workCache.set(major, minor, sd);
-      } catch (Exception e) {
-         logger.errorf("Exception while trying to get service descriptor for service '%s'", service.id(), e);
-      }
-      return sd;
+      return (Descriptors.ServiceDescriptor) workCache.computeIfAbsent(artifact, CACHE_KEYS_PREFIX + "sd", () -> {
+         logger.debugf("Need to build the ServiceDescriptor for service '%s'", service.id());
+         try {
+            return GrpcUtil.findServiceDescriptor(artifact.content(), service.name());
+         } catch (Exception e) {
+            logger.errorf("Exception while trying to get service descriptor for service '%s'", service.id(), e);
+            return null;
+         }
+      });
    }
 
    /** */
    private ObjectNode getInputSchemaNode(OperationEntry operation) {
-      String major = artifact.id();
       String minor = CACHE_KEYS_PREFIX + operation.hashCode() + "-schema";
-      Object value = workCache.get(major, minor);
+      // No computeIfAbsent here: building the value computes the ServiceDescriptor entry, and nested computations are unsafe.
+      Object value = workCache.get(artifact, minor);
       if (value instanceof ObjectNode inputSchemaNode) {
          logger.debugf("Got a cached value of InputSchemaNode for service '%s' and operation '%s'", service.id(), operation.name());
          return inputSchemaNode;
@@ -183,7 +174,7 @@ public class GrpcMcpToolConverter extends McpToolConverter {
       } catch (Exception e) {
          logger.error("Exception while trying to get input schema", e);
       }
-      workCache.set(major, minor, inputSchemaNode);
+      workCache.set(artifact, minor, inputSchemaNode);
       return inputSchemaNode;
    }
 

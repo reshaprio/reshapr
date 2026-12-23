@@ -284,7 +284,7 @@ public class ReshaprResourcesMcpResourceBuilder implements McpResourceBuilder {
 
    /**
     * Merge a given root sub-node ({@code resources} or {@code resourceTemplates}) across <b>all</b> attached
-    * Resources artifacts. Each artifact is parsed and cached individually (keyed by its id); the entries are
+    * Resources artifacts. Each artifact is parsed and cached individually (keyed by its id and content); the entries are
     * merged by uri (first declaring artifact wins on collision, deterministic by attachment order). Returns
     * null when no attached Resources artifact declares any entry.
     */
@@ -311,22 +311,15 @@ public class ReshaprResourcesMcpResourceBuilder implements McpResourceBuilder {
       return merged.isEmpty() ? null : merged;
    }
 
-   /** Parse and cache (keyed by artifact id + minor) a root sub-node of a single Resources artifact. */
+   /** Parse and cache (keyed by artifact version + minor) a root sub-node of a single Resources artifact. */
    private @Nullable JsonNode getSubNodeForArtifact(ArtifactEntry artifact, String jsonKey, String minor) {
-      if (workCache.get(artifact.id(), minor) instanceof JsonNode cached) {
-         logger.tracef("Got a cached value of '%s' JsonNode for artifact '%s'", jsonKey, artifact.id());
-         return cached;
-      }
-      try {
-         JsonNode artifactNode = YAML_MAPPER.readTree(artifact.content());
-         JsonNode subNode = artifactNode.get(jsonKey);
-         if (subNode != null) {
-            workCache.set(artifact.id(), minor, subNode);
+      return (JsonNode) workCache.computeIfAbsent(artifact, minor, () -> {
+         try {
+            return YAML_MAPPER.readTree(artifact.content()).get(jsonKey);
+         } catch (Exception e) {
+            logger.errorf(e, "Cannot read Reshapr Resources artifact '%s' for service '%s'", artifact.id(), service.id());
+            return null;
          }
-         return subNode;
-      } catch (Exception e) {
-         logger.errorf(e, "Cannot read Reshapr Resources artifact '%s' for service '%s'", artifact.id(), service.id());
-         return null;
-      }
+      });
    }
 }

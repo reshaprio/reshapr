@@ -142,9 +142,9 @@ public class AsyncAPIMcpToolConverter extends McpToolConverter {
 
    /** */
    private ObjectNode getInputSchemaNode(OperationEntry operation) {
-      String major = exposition.mainArtifact().id();
       String minor = CACHE_KEYS_PREFIX + operation.hashCode() + "-schema";
-      Object value = workCache.get(major, minor);
+      // No computeIfAbsent here: building the value computes the document and channel entries, and nested computations are unsafe.
+      Object value = workCache.get(exposition.mainArtifact(), minor);
       if (value instanceof ObjectNode inputSchemaNode) {
          logger.tracef("Got a cached value of InputSchemaNode for service '%s' and operation '%s'", exposition.service().id(), operation.name());
          return inputSchemaNode;
@@ -168,6 +168,7 @@ public class AsyncAPIMcpToolConverter extends McpToolConverter {
          properties.set("payload", payload != null ? payload : mapper.createObjectNode().put("type", "string"));
          inputSchemaNode.putArray("required").add("payload");
       }
+      workCache.set(exposition.mainArtifact(), minor, inputSchemaNode);
       return inputSchemaNode;
    }
 }
