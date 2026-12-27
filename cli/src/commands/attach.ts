@@ -25,9 +25,9 @@ import { CLI_LABEL } from '../constants.js';
 
 export const attachCommand = new Command('attach')
   .description(`Attach an artifact to a ${CLI_LABEL} Service`)
-  .option('-f, --file <file>', 'Path to the artifact file to atttach')
-  .option('-u, --url <url>', 'URL of the artifact to atttach')
-  .option('-s, --secret <artifactSecret>', 'Use a secret to authenticate the artifact to atttach')
+  .option('-f, --file <file>', 'Path to the artifact file to attach')
+  .option('-u, --url <url>', 'URL of the artifact to attach')
+  .option('-s, --secret <artifactSecret>', 'Use a secret to authenticate the artifact to attach')
   .option('-o, --output <format>', 'Output format (json, yaml)')
   .action(async (options) => {
     if (!options.file && !options.url) {
